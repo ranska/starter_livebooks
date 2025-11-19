@@ -1,0 +1,237 @@
+# Image kino anime slow rate
+
+```elixir
+Mix.install([
+  {:kino, "~> 0.12"}
+])
+```
+
+## Section
+
+```elixir
+defmodule BMP do
+  def create(pixels, width, height) do
+    # Calculer les paddings BMP (chaque ligne doit être multiple de 4 bytes)
+    row_size = width * 3  # 3 bytes par pixel (RGB)
+    padding = rem(4 - rem(row_size, 4), 4)
+    
+    # Taille du fichier
+    image_size = (row_size + padding) * height
+    file_size = 54 + image_size  # 54 = taille du header BMP
+    
+    # Header BMP (14 bytes)
+    bmp_header = <<
+      "BM"::binary,      # Signature
+      file_size::little-32,
+      0::little-32,      # Réservé
+      54::little-32      # Offset vers les données
+    >>
+    
+    # DIB Header (40 bytes)
+    dib_header = <<
+      40::little-32,     # Taille du DIB header
+      width::little-32,
+      height::little-32,
+      1::little-16,      # Planes
+      24::little-16,     # Bits par pixel
+      0::little-32,      # Pas de compression
+      image_size::little-32,
+      2835::little-32,   # Résolution horizontale
+      2835::little-32,   # Résolution verticale
+      0::little-32,      # Couleurs dans la palette
+      0::little-32       # Couleurs importantes
+    >>
+    
+    # Données des pixels (attention : BMP est en BGR et de bas en haut)
+    pixel_data = pixels
+    |> Enum.reverse()  # BMP commence par la dernière ligne
+    |> Enum.map(fn row ->
+      row_data = row
+      |> Enum.map(fn {r, g, b} -> <<b, g, r>> end)  # BGR au lieu de RGB
+      |> IO.iodata_to_binary()
+      
+      # Ajouter le padding
+      <<row_data::binary, 0::size(padding)-unit(8)>>
+    end)
+    |> IO.iodata_to_binary()
+    
+    <<bmp_header::binary, dib_header::binary, pixel_data::binary>>
+  end
+end
+```
+
+```elixir
+# Créer une image de test 200x200 avec un dégradé
+width = 200
+height = 200
+
+pixels = for y <- 0..(height - 1) do
+  for x <- 0..(width - 1) do
+    # Dégradé simple : rouge basé sur x, vert sur y, bleu fixe
+    r = div(x * 255, width)
+    g = div(y * 255, height)
+    b = 128
+    {r, g, b}
+  end
+end
+
+# Créer et afficher le BMP
+bmp_binary = BMP.create(pixels, width, height)
+
+
+width = 2
+height = 2
+channels = 3  # RGB
+
+# Exemple de pixels : liste de tuples {r, g, b}
+pixels = [
+  {255, 0, 0},
+  {0, 255, 0},
+  {0, 0, 255},
+  {255, 255, 0}
+]
+
+# Génération des données RGB (HWC)
+data =
+  pixels
+  |> Enum.map(fn {r, g, b} -> <<r, g, b>> end)
+  |> Enum.join()
+
+# Construire l’en-tête : height (32 bits BE), width (32 bits BE), channels (8 bits)
+header = <<
+  height::32-big,
+  width::32-big,
+  channels::8
+>>
+
+pixel_binary = header <> data
+
+# Créer le Kino Image
+Kino.Image.new(pixel_binary, :pixel)
+
+
+# Kino.Image.new(bmp_binary, :bmp)
+```
+
+```elixir
+
+
+width = 300
+height = 300
+channels = 3   # RGB
+
+# Génération des pixels avec deux boucles for (ordre HWC)
+# Motif : alternance de couleurs selon x et y
+data =
+  for y <- 0..(height - 1),
+      x <- 0..(width - 1),
+      into: <<>> do
+
+    r = rem(x, 256)
+    g = rem(y, 256)
+    b = rem(x + y, 256)
+
+    <<r, g, b>>
+  end
+
+# En-tête : height, width, channels
+header = <<
+  height::32-big,
+  width::32-big,
+  channels::8
+>>
+
+binary = header <> data
+
+Kino.Image.new(binary, :pixel)
+
+```
+
+```elixir
+
+width = 300
+height = 300
+channels = 3
+frame_count = 10
+
+generate_frame = fn frame_index ->
+  data =
+    for y <- 0..(height - 1),
+        x <- 0..(width - 1),
+        into: <<>> do
+
+      r = rem(x + frame_index * 20, 256)
+      g = rem(y + frame_index * 20, 256)
+      b = rem(x + y + frame_index * 40, 256)
+
+      <<r, g, b>>
+    end
+
+  header = <<
+    height::32-big,
+    width::32-big,
+    channels::8
+  >>
+
+  Kino.Image.new(header <> data, :pixel)
+end
+
+Kino.animate(1000, fn t ->
+  # t ∈ 0..1 (float) → on convertit en index de frame
+  frame_index = trunc(t * frame_count) |> rem(frame_count)
+  generate_frame.(frame_index)
+end)
+
+```
+
+```elixir
+
+width = 300
+height = 300
+channels = 3
+frame_count = 10
+
+generate_frame = fn frame_index ->
+  data =
+    for y <- 0..(height - 1),
+        x <- 0..(width - 1),
+        into: <<>> do
+
+      r = rem(x + frame_index * 20, 256)
+      g = rem(y + frame_index * 20, 256)
+      b = rem(x + y + frame_index * 40, 256)
+
+      <<r, g, b>>
+    end
+
+  header = <<
+    height::32-big,
+    width::32-big,
+    channels::8
+  >>
+
+  Kino.Image.new(header <> data, :pixel)
+end
+
+frame = Kino.Frame.new()
+
+# VERSION CORRECTE : aucune arité incorrecte
+spawn(fn ->
+  loop = fn loop, idx ->
+    Kino.Frame.render(frame, generate_frame.(idx))
+    :timer.sleep(25)
+    loop.(loop, rem(idx + 1, frame_count))
+  end
+
+  loop.(loop, 0)
+end)
+
+frame
+
+```
+
+## # TODO
+
+1. une version performante 60 FPS (résolution réduite)
+2. une version Kino.JS canvas optimisée
+3. une version shader-like JS avec un seul paramètre t
