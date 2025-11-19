@@ -235,3 +235,5 @@ frame
 1. une version performante 60 FPS (résolution réduite)
 2. une version Kino.JS canvas optimisée
 3. une version shader-like JS avec un seul paramètre t
+
+### Idées pour plus tard
